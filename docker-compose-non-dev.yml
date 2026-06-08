@@ -16,74 +16,80 @@
 #
 
 # -----------------------------------------------------------------------
-# We don't support docker compose for production environments.
-# If you choose to use this type of deployment make sure to
-# create you own docker environment file (docker/.env) with your own
-# unique random secure passwords and SECRET_KEY.
-#
-# For verbose logging during development:
-# - Set SUPERSET_LOG_LEVEL=debug in docker/.env-local for detailed Superset logs
+# Blue-green stack for Superset 6.1.0 on PROD (project superset_61).
+# Runs beside the live 6.0 stack (superset_6) on temp ports for validation,
+# then takes over :8088 at cutover. Metadata seeded from a clone of the
+# prod 6.0 DB (pg_restore 16 -> 17). Extra MCP/AI sidecar on :5008.
 # -----------------------------------------------------------------------
+name: superset_61
+
 x-superset-volumes:
-  &superset-volumes # /app/pythonpath_docker will be appended to the PYTHONPATH in the final container
+  &superset-volumes
   - ./docker:/app/docker
-  - superset_home:/app/superset_home
+  - ./docker/pythonpath_dev:/app/pythonpath
+  - superset_home_61:/app/superset_home
 
 x-common-build: &common-build
   context: .
   target: dev
-  cache_from:
-    - apache/superset-cache:3.10-slim-trixie
+  args:
+    INCLUDE_CHROMIUM: "true"
 
 services:
   redis:
     image: redis:7
-    container_name: superset_cache
+    container_name: superset_cache_61
     restart: unless-stopped
+    ports:
+      - "${REDIS_HOST_PORT:-6383}:6379"
     volumes:
-      - redis:/data
+      - redis_61:/data
 
   db:
     env_file:
-      - path: docker/.env # default
+      - path: docker/.env
         required: true
-      - path: docker/.env-local # optional override
+      - path: docker/.env-local
         required: false
     image: postgres:17
-    container_name: superset_db
+    container_name: superset_db_61
     restart: unless-stopped
+    ports:
+      - "${DB_HOST_PORT:-5439}:5432"
     volumes:
-      - db_home:/var/lib/postgresql/data
+      - db_home_61:/var/lib/postgresql/data
       - ./docker/docker-entrypoint-initdb.d:/docker-entrypoint-initdb.d
 
   superset:
+    image: superset-local:6.1-non-dev
     env_file:
-      - path: docker/.env # default
+      - path: docker/.env
         required: true
-      - path: docker/.env-local # optional override
+      - path: docker/.env-local
         required: false
     build:
       <<: *common-build
-    container_name: superset_app
+    container_name: superset_app_61
     command: ["/app/docker/docker-bootstrap.sh", "app-gunicorn"]
     user: "root"
     restart: unless-stopped
     ports:
-      - 8088:8088
+      - "${SUPERSET_HOST_PORT:-8091}:8088"
     depends_on:
       superset-init:
         condition: service_completed_successfully
     volumes: *superset-volumes
 
   superset-init:
-    container_name: superset_init
+    container_name: superset_init_61
+    image: superset-local:6.1-non-dev
     build:
       <<: *common-build
     command: ["/app/docker/docker-init.sh"]
     env_file:
-      - path: docker/.env # default
+      - path: docker/.env
         required: true
-      - path: docker/.env-local # optional override
+      - path: docker/.env-local
         required: false
     depends_on:
       db:
@@ -96,14 +102,15 @@ services:
       disable: true
 
   superset-worker:
+    image: superset-local:6.1-non-dev
     build:
       <<: *common-build
-    container_name: superset_worker
+    container_name: superset_worker_61
     command: ["/app/docker/docker-bootstrap.sh", "worker"]
     env_file:
-      - path: docker/.env # default
+      - path: docker/.env
         required: true
-      - path: docker/.env-local # optional override
+      - path: docker/.env-local
         required: false
     restart: unless-stopped
     depends_on:
@@ -119,14 +126,15 @@ services:
         ]
 
   superset-worker-beat:
+    image: superset-local:6.1-non-dev
     build:
       <<: *common-build
-    container_name: superset_worker_beat
+    container_name: superset_worker_beat_61
     command: ["/app/docker/docker-bootstrap.sh", "beat"]
     env_file:
-      - path: docker/.env # default
+      - path: docker/.env
         required: true
-      - path: docker/.env-local # optional override
+      - path: docker/.env-local
         required: false
     restart: unless-stopped
     depends_on:
@@ -137,10 +145,32 @@ services:
     healthcheck:
       disable: true
 
+  superset-mcp:
+    image: superset-local:6.1-non-dev
+    build:
+      <<: *common-build
+    container_name: superset_mcp_61
+    command: ["/app/docker/docker-bootstrap.sh", "mcp"]
+    env_file:
+      - path: docker/.env
+        required: true
+      - path: docker/.env-local
+        required: false
+    restart: unless-stopped
+    ports:
+      - "${MCP_HOST_PORT:-5009}:5008"
+    depends_on:
+      superset-init:
+        condition: service_completed_successfully
+    user: "root"
+    volumes: *superset-volumes
+    healthcheck:
+      disable: true
+
 volumes:
-  superset_home:
+  superset_home_61:
     external: false
-  db_home:
+  db_home_61:
     external: false
-  redis:
+  redis_61:
     external: false
