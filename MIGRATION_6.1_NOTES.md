@@ -107,6 +107,14 @@ git ls-files --others --exclude-standard   # новые файлы (superset_fil
 `format_user_greeting`, `custom_where` (= `generate_where_clause`), `my_crazy_macro` —
 зарегистрированы в `JINJA_CONTEXT_ADDONS`.
 
+### SQL_QUERY_MUTATOR — подпись запросов пользователем (добавлено 2026-08-18)
+Каждый SQL, уходящий во внешние БД (SQL Lab, чарты, алерты), префиксуется комментарием
+`-- superset: user=<username> id=<user_id>` — пользователь виден в `system.query_log` /
+`system.processes` ClickHouse (поиск виновника, `KILL QUERY`) и в `query.executed_sql`
+метабазы. Нюанс: пользователь берётся через `superset.utils.core.get_username()/get_user_id()`
+(читают `g.user`), потому что `security_manager.current_user` (FAB) возвращает `None`
+вне активной flask-login-сессии (Celery-воркер, часть API-контекстов).
+
 ### MCP / AI-сайдкар (блок «6.1.0 upgrade additions»)
 ```python
 HASH_ALGORITHM = "md5"

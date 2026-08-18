@@ -256,6 +256,17 @@ D3_FORMAT = {
     "currency": ["$", ""],
 }
 
+def SQL_QUERY_MUTATOR(sql, **kwargs):
+    # security_manager.current_user отдаёт None вне flask-login-сессии
+    # (Celery-воркер, API), поэтому берём пользователя из g.user, как это
+    # делают superset.utils.core.get_username()/get_user_id().
+    from superset.utils.core import get_user_id, get_username
+
+    username = get_username()
+    if username:
+        return f"-- superset: user={username} id={get_user_id()}\n{sql}"
+    return sql
+
 # Row and payload limits aligned with the Superset 5 setup.
 
 # ROW_LIMIT — ДЕФОЛТНЫЙ лимит строк для запроса данных чарта.
